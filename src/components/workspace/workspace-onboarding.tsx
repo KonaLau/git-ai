@@ -153,7 +153,7 @@ export function WorkspaceOnboarding({
       </span>
       <p className="mt-4 text-[22px] font-extrabold tracking-tight text-ink">先自己建一个项目目录</p>
       <p className="mt-1 max-w-md text-[13px] leading-6 font-normal text-ink-soft">
-        打开页面内的目录管理器，选一个位置、自己起名字。创建后会真实写入本机并自动打开。
+        打开页面内的文件管理器，选磁盘、自己新建目录或空文件，再点“使用此目录”。
       </p>
 
       <div className="mt-5 w-full max-w-xl text-left">
@@ -176,7 +176,7 @@ export function WorkspaceOnboarding({
               还差一个文件夹？
             </p>
             <p className="mt-0.5 text-[10px] leading-4 font-normal text-ink-soft">
-              不用离开页面，在弹窗里就能浏览和新建目录。
+              不用离开页面，在弹窗里就能切换磁盘、浏览和新建。
             </p>
           </div>
           <Button
@@ -186,7 +186,7 @@ export function WorkspaceOnboarding({
             className="h-9 shrink-0 rounded-xl border border-[#b8ef8f] bg-white px-3 text-[10.5px] font-semibold text-[#3f7d12] shadow-none hover:bg-[#f4ffe9]"
           >
             <FolderPlus className="size-3.5" />
-            在页面内新建目录
+            打开文件与目录
           </Button>
         </div>
 
@@ -223,7 +223,7 @@ export function WorkspaceOnboarding({
       {directoryOpen && (
         <WorkspaceDirectoryDialog
           onClose={() => setDirectoryOpen(false)}
-          onCreated={(nextSession) => {
+          onOpenWorkspace={(nextSession) => {
             setSession(nextSession);
             setPath(nextSession.root ?? nextSession.defaultProjectPath);
             setError(null);

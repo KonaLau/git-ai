@@ -10,7 +10,7 @@ type GameHeaderProps = {
 export function GameHeader({ onReset }: GameHeaderProps) {
   return (
     <header className="sticky top-0 z-40 border-b-2 border-line bg-white/95 backdrop-blur-xl">
-      <div className="mx-auto flex max-w-[90rem] flex-wrap items-center gap-3 px-4 py-3 md:px-6">
+      <div className="mx-auto flex max-w-360 flex-wrap items-center gap-3 px-4 py-3 md:px-6">
         <div className="flex items-center gap-3">
           <span className="flex size-11 items-center justify-center rounded-2xl border-b-4 border-duo-green-dark bg-duo-green text-white">
             <GitBranch className="size-5" strokeWidth={2.6} />

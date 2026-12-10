@@ -41,12 +41,19 @@ export type GitCheck = {
 export type WorkspaceDirectoryEntry = {
   name: string;
   path: string;
+  kind: "directory" | "file";
+};
+
+export type WorkspaceDirectoryRoot = {
+  label: string;
+  path: string;
 };
 
 export type WorkspaceDirectoryListing = {
   path: string;
   parent: string | null;
-  directories: WorkspaceDirectoryEntry[];
+  roots: WorkspaceDirectoryRoot[];
+  entries: WorkspaceDirectoryEntry[];
 };
 
 export type WorkspaceTreeFile = {

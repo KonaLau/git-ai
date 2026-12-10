@@ -2,13 +2,14 @@
 
 import { useEffect, useRef, useState } from "react";
 import { ArrowUp } from "lucide-react";
-import { CommandDeck } from "@/components/game/command-deck";
+import { CurrentStepCard } from "@/components/game/current-step-card";
 import { GameHeader } from "@/components/game/game-header";
 import { GitAssistant } from "@/components/game/git-assistant";
 import { GitSetupTerminal } from "@/components/game/git-setup-terminal";
 import { LevelIntro } from "@/components/game/level-intro";
 import { LevelSidebar } from "@/components/game/level-sidebar";
 import { ResultBanner } from "@/components/game/result-banner";
+import { StepProgress } from "@/components/game/step-progress";
 import { WorkspaceShell } from "@/components/workspace/workspace-shell";
 import type { LevelResult } from "@/components/game/types";
 import {
@@ -39,6 +40,7 @@ export function GitGame() {
   } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [showBackTop, setShowBackTop] = useState(false);
+  const [progressCondensed, setProgressCondensed] = useState(false);
   const externalId = useRef(1);
   const contentScrollRef = useRef<HTMLElement>(null);
   const advanceStepRef = useRef<(command: GameCommand, output: string) => void>(
@@ -60,9 +62,9 @@ export function GitGame() {
     const content = contentScrollRef.current;
 
     function onScroll() {
-      setShowBackTop(
-        Math.max(window.scrollY, content?.scrollTop ?? 0) > 420,
-      );
+      const offset = Math.max(window.scrollY, content?.scrollTop ?? 0);
+      setShowBackTop(offset > 420);
+      setProgressCondensed(offset > 16);
     }
 
     onScroll();
@@ -81,6 +83,8 @@ export function GitGame() {
     setDone(false);
     setMistakes(0);
     setNotice(`// ${next.chapter} · ${next.title}。准备好了就选一张命令卡。`);
+    contentScrollRef.current?.scrollTo({ top: 0 });
+    window.scrollTo({ top: 0 });
   }
 
   function selectLevel(index: number) {
@@ -126,18 +130,12 @@ export function GitGame() {
       advanceStepRef.current(init, "真实 Git 仓库已初始化。");
     } else if (step === 3 && workspaceStatus?.remote && remote) {
       advanceStepRef.current(remote, workspaceStatus.remote);
-    } else if (step === 4 && workspaceStatus?.remote) {
-      const remoteCheck = level.commands.find(
-        (item) => item.command === "git remote -v",
-      );
-      if (remoteCheck) {
-        advanceStepRef.current(
-          remoteCheck,
-          `origin  ${workspaceStatus.remote} (fetch)\norigin  ${workspaceStatus.remote} (push)`,
-        );
-      }
     }
   }, [done, level, step, workspaceSession, workspaceStatus]);
+
+  useEffect(() => {
+    contentScrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+  }, [levelIndex, step]);
 
   function runCommand(command: GameCommand) {
     if (done || !currentStep) return;
@@ -248,6 +246,32 @@ export function GitGame() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
+  const currentCommand = currentStep
+    ? level.commands.find((command) => command.command === currentStep.command)
+    : undefined;
+  const currentAction =
+    currentStep &&
+    currentCommand &&
+    (level.id !== "install-git" || step === 4)
+      ? {
+          label:
+            level.id === "install-git"
+              ? "运行 git remote -v"
+              : "执行这一步",
+          onClick: () => runCommand(currentCommand),
+        }
+      : undefined;
+  const waitingLabel =
+    step === 0
+      ? "在下方终端完成第 1 步"
+      : step === 1
+        ? "用下方文件管理器打开目录"
+        : step === 2
+          ? "在下方点击 git init"
+          : step === 3
+            ? "在下方工作区关联远程"
+            : "等待操作自动完成";
+
   return (
     <div className="relative flex min-h-dvh flex-col overflow-x-clip lg:h-dvh lg:min-h-0 lg:overflow-hidden">
       <div
@@ -274,6 +298,13 @@ export function GitGame() {
           ref={contentScrollRef}
           className="min-w-0 space-y-4 lg:h-full lg:min-h-0 lg:overflow-y-auto lg:pr-2"
         >
+          <StepProgress
+            steps={level.steps}
+            current={step}
+            done={done}
+            condensed={progressCondensed}
+          />
+
           <LevelIntro level={level} stage={levelIndex + 1} done={done} />
 
           {done && result && (
@@ -285,17 +316,29 @@ export function GitGame() {
             />
           )}
 
-          {level.id === "install-git" && !done && (
+          {!done && currentStep && (
+            <CurrentStepCard
+              step={currentStep}
+              index={step}
+              total={level.steps.length}
+              action={currentAction}
+              waitingLabel={waitingLabel}
+            />
+          )}
+
+          {level.id === "install-git" && !done && step === 0 && (
             <GitSetupTerminal onReady={handleGitReady} />
           )}
 
-          <WorkspaceShell
-            embedded
-            onSessionChange={setWorkspaceSession}
-            onStatusChange={setWorkspaceStatus}
-            externalCommand={externalCommand}
-            onCommandExecuted={handleCommandExecuted}
-          />
+          {(level.id !== "install-git" || done || step >= 1) && (
+            <WorkspaceShell
+              embedded
+              onSessionChange={setWorkspaceSession}
+              onStatusChange={setWorkspaceStatus}
+              externalCommand={externalCommand}
+              onCommandExecuted={handleCommandExecuted}
+            />
+          )}
 
           {notice && (
             <div className="flex items-start gap-2 rounded-xl border-2 border-[#dfe6d7] bg-[#fbfcf8] px-3 py-2 text-[10px] leading-4 font-semibold text-[#4b4b4b]">
@@ -303,15 +346,6 @@ export function GitGame() {
               <p className="whitespace-pre-wrap">{notice}</p>
             </div>
           )}
-
-          <CommandDeck
-            level={level}
-            step={step}
-            done={done}
-            autoComplete={Boolean(level.real)}
-            mistakes={mistakes}
-            onRun={runCommand}
-          />
 
           <p className="text-center text-[9px] font-bold tracking-[0.1em] text-ink-soft uppercase">
             走错也会给提示 · Git 命令会在你的真实工作区执行

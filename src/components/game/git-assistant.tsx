@@ -8,7 +8,15 @@ import type {
   KeyboardEvent,
   PointerEvent as ReactPointerEvent,
 } from "react";
-import { Bot, Send, ShieldCheck, Sparkles, X } from "lucide-react";
+import {
+  Bot,
+  Check,
+  Copy,
+  Send,
+  ShieldCheck,
+  Sparkles,
+  X,
+} from "lucide-react";
 import {
   Conversation,
   ConversationContent,
@@ -88,22 +96,22 @@ const RESIZE_HANDLES: Array<{
   },
   {
     direction: "nw",
-    position: "top-1.5 left-1.5",
+    position: "top-1 left-1 size-4 rounded-md",
     cursor: "cursor-nwse-resize",
   },
   {
     direction: "ne",
-    position: "top-1.5 right-1.5",
+    position: "top-1 right-1 size-4 rounded-md",
     cursor: "cursor-nesw-resize",
   },
   {
     direction: "sw",
-    position: "bottom-1.5 left-1.5",
+    position: "bottom-1 left-1 size-4 rounded-md",
     cursor: "cursor-nesw-resize",
   },
   {
     direction: "se",
-    position: "right-1.5 bottom-1.5",
+    position: "right-1 bottom-1 size-4 rounded-md",
     cursor: "cursor-nwse-resize",
   },
 ];
@@ -205,6 +213,8 @@ export function GitAssistant({
       transport: assistantTransport,
     });
   const [input, setInput] = useState("");
+  const [now, setNow] = useState(0);
+  const [startedAt, setStartedAt] = useState(0);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const [panelRect, setPanelRect] = useState<PanelRect | null>(null);
   const [dragStart, setDragStart] = useState<{
@@ -230,6 +240,20 @@ export function GitAssistant({
 
   useEffect(() => {
     if (!open) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
+    const refresh = window.setTimeout(() => {
+      const current = Date.now();
+      setNow(current);
+      setStartedAt((value) => value || current);
+    }, 0);
+    return () => {
+      window.clearInterval(timer);
+      window.clearTimeout(refresh);
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
     function onResize() {
       setPanelRect((current) =>
         current ? clampPanelRect(current) : current,
@@ -246,7 +270,10 @@ export function GitAssistant({
     if (!question || loading) return;
 
     setInput("");
-    void sendMessage({ text: question });
+    void sendMessage({
+      text: question,
+      metadata: { createdAt: Date.now() },
+    });
   }
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
@@ -266,7 +293,12 @@ export function GitAssistant({
     event: ReactPointerEvent<HTMLElement>,
   ) {
     if (event.button !== 0 || !rect) return;
-    if (kind === "move" && (event.target as HTMLElement).closest("button")) {
+    if (
+      kind === "move" &&
+      (event.target as HTMLElement).closest(
+        "button, input, textarea, a, [data-resize-handle]",
+      )
+    ) {
       return;
     }
     event.preventDefault();
@@ -288,6 +320,7 @@ export function GitAssistant({
     direction: ResizeDirection,
     event: ReactPointerEvent<HTMLElement>,
   ) {
+    event.stopPropagation();
     beginDrag(direction, event);
   }
 
@@ -328,6 +361,14 @@ export function GitAssistant({
     : null;
 
   const hasAsked = messages.some((message) => message.role === "user");
+  const messageTimes = new Map<string, number>();
+  let lastCreatedAt = startedAt;
+  for (const message of messages) {
+    if (message.metadata?.createdAt) {
+      lastCreatedAt = message.metadata.createdAt;
+    }
+    messageTimes.set(message.id, lastCreatedAt);
+  }
 
   if (!open) {
     return (
@@ -393,7 +434,7 @@ export function GitAssistant({
               type="button"
               onClick={() => onOpenChange(false)}
               aria-label="关闭 AI 助教"
-              className="flex size-7 shrink-0 items-center justify-center rounded-full text-white/80 transition-colors hover:bg-white/15 hover:text-white"
+              className="relative z-40 flex size-7 shrink-0 items-center justify-center rounded-full text-white/80 transition-colors hover:bg-white/15 hover:text-white"
             >
               <X className="size-4" />
             </button>
@@ -402,7 +443,12 @@ export function GitAssistant({
           <Conversation className="min-h-0 flex-1 bg-[#fbfcf8]">
             <ConversationContent className="gap-3.5 p-3">
               {messages.map((message) => (
-                <ChatMessage key={message.id} message={message} />
+                <ChatMessage
+                  key={message.id}
+                  message={message}
+                  createdAt={messageTimes.get(message.id) ?? now}
+                  now={now}
+                />
               ))}
 
               {loading && (
@@ -477,13 +523,15 @@ export function GitAssistant({
           {RESIZE_HANDLES.map(({ direction, position, cursor }) => (
             <div
               key={direction}
+              data-resize-handle
               onPointerDown={(event) => startResize(direction, event)}
               onPointerMove={movePointer}
               onPointerUp={endPointer}
               onPointerCancel={endPointer}
               title="拖动缩放"
               className={cn(
-                "absolute z-20 touch-none transition-colors hover:bg-duo-green/15",
+                "absolute touch-none transition-colors hover:bg-duo-green/20",
+                direction.length === 2 ? "z-30" : "z-20",
                 position,
                 cursor,
               )}
@@ -493,16 +541,51 @@ export function GitAssistant({
   );
 }
 
-function ChatMessage({ message }: { message: GitAssistantUIMessage }) {
+function ChatMessage({
+  message,
+  createdAt,
+  now,
+}: {
+  message: GitAssistantUIMessage;
+  createdAt: number;
+  now: number;
+}) {
   const text = message.parts
     .filter((part) => part.type === "text")
     .map((part) => part.text)
     .join("");
   const flow = message.parts.find((part) => part.type === "data-flow");
   const source = message.parts.find((part) => part.type === "data-source");
+  const [copied, setCopied] = useState(false);
+  const copyableText = [
+    text,
+    ...(flow ? [flowToText(flow.data)] : []),
+    ...(source?.data.note ? [`说明：${source.data.note}`] : []),
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+
+  async function copyMessage() {
+    if (!copyableText) return;
+    try {
+      await navigator.clipboard.writeText(copyableText);
+    } catch {
+      const input = document.createElement("textarea");
+      input.value = copyableText;
+      input.setAttribute("readonly", "");
+      input.style.position = "fixed";
+      input.style.opacity = "0";
+      document.body.appendChild(input);
+      input.select();
+      document.execCommand("copy");
+      input.remove();
+    }
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1600);
+  }
 
   return (
-    <div>
+    <div className="group/message">
       <Message from={message.role} className="max-w-[94%]">
         <MessageContent
           className={cn(
@@ -542,8 +625,69 @@ function ChatMessage({ message }: { message: GitAssistantUIMessage }) {
           {source.data.note}
         </p>
       )}
+      <div className="mt-1 ml-1 flex h-7 items-center gap-2">
+        <time
+          dateTime={new Date(createdAt).toISOString()}
+          className="text-[10px] font-medium text-[#9aa791]"
+        >
+          {formatRelativeTime(createdAt, now)}
+        </time>
+        {copyableText && (
+          <button
+            type="button"
+            onClick={() => void copyMessage()}
+            aria-label={copied ? "已复制回复" : "复制回复"}
+            title={copied ? "已复制" : "复制这条回复"}
+            className="inline-flex h-7 items-center gap-1 rounded-lg border border-[#dfe6d7] bg-white px-2 text-[10px] font-semibold text-ink-soft opacity-0 transition-colors group-hover/message:opacity-100 hover:border-[#b8ef8f] hover:bg-[#f4ffe9] hover:text-duo-green-dark focus-visible:opacity-100"
+          >
+            {copied ? (
+              <Check className="size-3 text-duo-green-dark" />
+            ) : (
+              <Copy className="size-3" />
+            )}
+            {copied ? "已复制" : "复制"}
+          </button>
+        )}
+      </div>
     </div>
   );
+}
+
+function formatRelativeTime(createdAt: number, now: number) {
+  if (!createdAt || !now) return "刚刚";
+  const elapsed = Math.max(0, now - createdAt);
+  if (elapsed < 60_000) return "刚刚";
+  if (elapsed < 3_600_000) return `${Math.floor(elapsed / 60_000)} 分钟前`;
+
+  const date = new Date(createdAt);
+  const today = new Date(now);
+  const time = date.toLocaleTimeString("zh-CN", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  if (date.toDateString() === today.toDateString()) return `今天 ${time}`;
+  return `${date.getMonth() + 1}月${date.getDate()}日 ${time}`;
+}
+
+function flowToText(flow: {
+  title: string;
+  summary: string;
+  steps: Array<{
+    label: string;
+    detail: string;
+    command: string | null;
+  }>;
+}) {
+  const lines = [
+    flow.title,
+    flow.summary,
+    "",
+    ...flow.steps.flatMap((step, index) => [
+      `${index + 1}. ${step.label}：${step.detail}`,
+      ...(step.command ? [`$ ${step.command}`] : []),
+    ]),
+  ];
+  return lines.join("\n");
 }
 
 function ErrorBubble() {

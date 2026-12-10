@@ -27,6 +27,7 @@ import {
   checkGitAvailability,
   clearWorkspaceRoot,
   createWorkspaceDirectory,
+  createWorkspaceEntry,
   getWorkspaceSession,
   listWorkspaceDirectories,
   openWorkspaceDirectory,
@@ -156,6 +157,17 @@ export async function POST(request: Request) {
       );
       setRuntimeRoot(root);
       return Response.json(await getWorkspaceSession());
+    }
+
+    if (action === "create-entry") {
+      const kind = body.kind === "file" ? "file" : "directory";
+      return Response.json(
+        await createWorkspaceEntry(
+          stringValue(body.parent),
+          stringValue(body.name),
+          kind,
+        ),
+      );
     }
 
     if (action === "close") {

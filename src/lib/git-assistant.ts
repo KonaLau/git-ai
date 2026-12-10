@@ -18,7 +18,14 @@ export type GitAssistantDataParts = {
   };
 };
 
-export type GitAssistantUIMessage = UIMessage<never, GitAssistantDataParts>;
+export type GitAssistantMetadata = {
+  createdAt?: number;
+};
+
+export type GitAssistantUIMessage = UIMessage<
+  GitAssistantMetadata,
+  GitAssistantDataParts
+>;
 
 export const SUGGESTED_QUESTIONS = [
   "暂存区到底有什么用？",

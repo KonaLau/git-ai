@@ -7,7 +7,9 @@ import type {
   GitCheck,
   GitInstallHint,
   SetupCommandResult,
+  WorkspaceDirectoryEntry,
   WorkspaceDirectoryListing,
+  WorkspaceDirectoryRoot,
 } from "@/lib/workspace-types";
 
 const STORE_DIR = path.join(os.homedir(), ".git-quest");
@@ -136,36 +138,66 @@ export async function listWorkspaceDirectories(
     throw new WorkspaceError("目录不存在，请返回上一级重新选择。", 404);
   }
 
-  const entries = await fs.readdir(/*turbopackIgnore: true*/ target, {
-    withFileTypes: true,
-  });
-  const directories = entries
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => ({
+  const rawEntries = await fs
+    .readdir(/*turbopackIgnore: true*/ target, { withFileTypes: true })
+    .catch((error: NodeJS.ErrnoException) => {
+      const code = error.code;
+      if (code === "EACCES" || code === "EPERM") {
+        throw new WorkspaceError("没有权限读取这个位置，请换一个目录。", 403);
+      }
+      throw error;
+    });
+
+  const entries = rawEntries
+    .filter((entry) => entry.isDirectory() || entry.isFile())
+    .map((entry): WorkspaceDirectoryEntry => ({
       name: entry.name,
       path: path.join(target, entry.name),
+      kind: entry.isDirectory() ? "directory" : "file",
     }))
-    .sort((left, right) =>
-      left.name.localeCompare(right.name, "zh-CN", {
+    .sort((left, right) => {
+      if (left.kind !== right.kind) return left.kind === "directory" ? -1 : 1;
+      return left.name.localeCompare(right.name, "zh-CN", {
         numeric: true,
         sensitivity: "base",
-      }),
-    );
+      });
+    });
   const parent = path.dirname(target);
 
   return {
     path: target,
     parent: samePath(parent, target) ? null : parent,
-    directories,
+    roots: await listDirectoryRoots(),
+    entries,
   };
 }
 
-export async function createWorkspaceDirectory(
+async function listDirectoryRoots(): Promise<WorkspaceDirectoryRoot[]> {
+  if (process.platform !== "win32") {
+    return [{ label: "/", path: "/" }];
+  }
+
+  const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("");
+  const roots = await Promise.all(
+    letters.map(async (letter) => {
+      const root = `${letter}:\\`;
+      const stat = await fs
+        .stat(/*turbopackIgnore: true*/ root)
+        .catch(() => null);
+      return stat?.isDirectory() ? { label: `${letter}:`, path: root } : null;
+    }),
+  );
+
+  return roots.filter((root): root is WorkspaceDirectoryRoot => Boolean(root));
+}
+
+export async function createWorkspaceEntry(
   parentInput: string,
   nameInput: string,
-) {
+  kind: "directory" | "file",
+): Promise<WorkspaceDirectoryEntry> {
   const parent = validateAbsolutePath(parentInput);
-  const name = validateDirectoryName(nameInput);
+  const name = validateEntryName(nameInput);
   const parentStat = await fs.stat(parent).catch(() => null);
   if (!parentStat?.isDirectory()) {
     throw new WorkspaceError("上级目录不存在，请刷新后再试。", 404);
@@ -174,31 +206,45 @@ export async function createWorkspaceDirectory(
   const target = path.resolve(parent, name);
   const relative = path.relative(parent, target);
   if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) {
-    throw new WorkspaceError("文件夹名称不合法。", 400);
+    throw new WorkspaceError("名称不合法。", 400);
   }
 
   const existing = await fs.stat(target).catch(() => null);
   if (existing) {
     throw new WorkspaceError(
       existing.isDirectory()
-        ? "这个文件夹已经存在，请换个名字，或直接打开已有目录。"
-        : "当前位置已有同名文件，请换个名字。",
+        ? "这个文件夹已经存在，请换个名字。"
+        : "这个文件已经存在，请换个名字。",
       409,
     );
   }
 
   try {
-    await fs.mkdir(target);
+    if (kind === "directory") {
+      await fs.mkdir(/*turbopackIgnore: true*/ target);
+    } else {
+      await fs.writeFile(/*turbopackIgnore: true*/ target, "", {
+        flag: "wx",
+      });
+    }
   } catch (error) {
-    const message = error instanceof Error ? error.message : "";
-    if (message.includes("EEXIST")) {
-      throw new WorkspaceError("这个文件夹刚刚被创建了，请刷新后再试。", 409);
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "EEXIST") {
+      throw new WorkspaceError("同名文件或文件夹刚刚被创建了，请刷新后再试。", 409);
     }
     throw error;
   }
 
-  await saveWorkspaceRoot(target);
-  return target;
+  return { name, path: target, kind };
+}
+
+export async function createWorkspaceDirectory(
+  parentInput: string,
+  nameInput: string,
+) {
+  const entry = await createWorkspaceEntry(parentInput, nameInput, "directory");
+  await saveWorkspaceRoot(entry.path);
+  return entry.path;
 }
 
 export async function getWorkspaceSession(): Promise<WorkspaceSession> {
@@ -219,20 +265,20 @@ function validateAbsolutePath(input: string) {
   return path.normalize(value);
 }
 
-function validateDirectoryName(input: string) {
+function validateEntryName(input: string) {
   const value = String(input ?? "").trim();
-  if (!value) throw new WorkspaceError("请填写文件夹名称。", 400);
+  if (!value) throw new WorkspaceError("请填写名称。", 400);
   if (
     value === "." ||
     value === ".." ||
     /[\\/]/.test(value) ||
     /[\0<>:"|?*]/.test(value)
   ) {
-    throw new WorkspaceError("文件夹名称不能包含路径分隔符或特殊字符。", 400);
+    throw new WorkspaceError("名称不能包含路径分隔符或特殊字符。", 400);
   }
   if (process.platform === "win32") {
     if (/[. ]$/.test(value)) {
-      throw new WorkspaceError("Windows 文件夹名称不能以空格或句点结尾。", 400);
+      throw new WorkspaceError("Windows 名称不能以空格或句点结尾。", 400);
     }
     if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i.test(value)) {
       throw new WorkspaceError("这个名称被 Windows 系统保留，请换一个。", 400);
